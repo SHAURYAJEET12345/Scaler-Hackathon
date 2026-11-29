@@ -44,6 +44,16 @@ afterAll(() => {
 });
 
 describe('server and secrets', () => {
+  it('keeps provider keys out of the example environment file', () => {
+    const example = readFileSync(path.join(process.cwd(), '.env.example'), 'utf8');
+    const gitignore = readFileSync(path.join(process.cwd(), '.gitignore'), 'utf8');
+
+    expect(example).toMatch(/^OPENAI_API_KEY=your_key_here$/m);
+    expect(example).toMatch(/^WISPR_API_KEY=your_key_here$/m);
+    expect(example).toMatch(/^GOOGLE_API_KEY=your_key_here$/m);
+    expect(gitignore.split(/\r?\n/)).toContain('.env');
+  });
+
   it('T17 health and status work with no environment at all', async () => {
     const app = createApp();
     const health = await request(app).get('/health');

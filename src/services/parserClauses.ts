@@ -141,6 +141,7 @@ export function splitClauses(text: string): string[] {
  */
 export function tokenize(clause: string): string[] {
   return clause
+    .replace(/(\p{N})(?=\p{L})/gu, '$1 ')
     .replace(/[^\p{L}\p{M}\p{N}.\s]/gu, ' ')
     .split(/\s+/)
     .filter((token) => token.length > 0);

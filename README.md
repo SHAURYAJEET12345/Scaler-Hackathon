@@ -94,7 +94,7 @@ npm run format      # Prettier
 
 ## Tests
 
-23 tests cover T1–T20: the ordered billing flow on seed state, the matcher (including
+32 tests cover T1–T20: the ordered billing flow on seed state, the matcher (including
 Devanagari and unknown words), stock reservation, noise rejection, the server and key
-leaks, and the main screen. T21 (`docker compose config` and a live container health check)
-requires Docker on the machine running it.
+leaks, Docker deployment configuration, and the main screen. Building and checking a live
+container health status still requires Docker on the machine running it.

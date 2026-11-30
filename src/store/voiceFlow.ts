@@ -20,17 +20,18 @@ import { runActions } from './flowActions';
 
 export type { FlowOutcome } from './flowCore';
 
-/**
- * Handles one spoken or typed sentence end to end.
- * @param text Raw transcript or typed text.
- * @param confidence Speech confidence 0..1, defaults to a clean utterance.
- * @returns Outcome including the spoken reply.
- */
 export function handleUtterance(text: string, confidence = 1): FlowOutcome {
   const utterance = text.trim();
   billStore.setTranscript(utterance);
   billStore.setChangedLineIds([]);
   billStore.setVoiceState('Processing');
+
+  // If a confirmation question is active (like "Kya 10 kg Pyaaz stock mein add kar doon?"),
+  // route yes/no/chip answers to resolvePending first!
+  if (billStore.getState().pending) {
+    return resolvePending(utterance);
+  }
+
   const assessment = assessConfidence(confidence);
   if (!assessment.allowed) {
     billStore.setNoiseBlocked(true);
@@ -46,19 +47,10 @@ export function handleUtterance(text: string, confidence = 1): FlowOutcome {
   return publish({ ...runActions(parsed.actions, parsed.paymentMode), intent: parsed.intent });
 }
 
-/**
- * Marks the draft as PAID from the on-screen UPI / CASH buttons.
- * @param paymentMode Settlement mode chosen by the shopkeeper.
- * @returns Outcome with the saved receipt id.
- */
 export function payBill(paymentMode: PaymentMode): FlowOutcome {
   return publish(finalizeBill(paymentMode));
 }
 
-/**
- * Removes one draft line from the UI and returns its stock to the shelf.
- * @param lineId Draft line id.
- */
 export function removeDraftLine(lineId: string): void {
   const line = billStore.getLines().find((entry) => entry.id === lineId);
   if (!line) {
@@ -69,18 +61,17 @@ export function removeDraftLine(lineId: string): void {
   billStore.setChangedLineIds([]);
 }
 
-/**
- * Resolves the open question with a chip, a name or "haan"/"nahi".
- * @param value Chip label or spoken answer.
- * @returns Outcome of the resolution.
- */
 export function resolvePending(value: string): FlowOutcome {
   const pending = billStore.getState().pending;
   if (!pending) {
     return handleUtterance(value);
   }
+  const clean = value.trim().toLowerCase();
+  const isYes = /\b(haan|ha|yes|ok|okay|theek|sahi|kar do|kardo|confirm|done)\b/i.test(clean);
+  const isNo = /\b(nahi|no|cancel|mat|ruko|rehne do)\b/i.test(clean);
+
   if (pending.kind === 'confirm_clear') {
-    if (/^(haan|ha|yes|ok|theek|sahi)/i.test(value)) {
+    if (isYes) {
       for (const line of billStore.getLines()) {
         catalogStore.release(line.itemId, line.qty);
       }
@@ -93,6 +84,7 @@ export function resolvePending(value: string): FlowOutcome {
     billStore.setChips([]);
     return publish(makeResult(buildKeepBillSentence(), { intent: 'clear_all' }));
   }
+
   if (pending.kind === 'choose_payment') {
     const mode: PaymentMode | null = /upi|gpay|online|phonepe/i.test(value)
       ? 'UPI'
@@ -101,10 +93,47 @@ export function resolvePending(value: string): FlowOutcome {
         : null;
     return publish(finalizeBill(mode));
   }
+
+  // Handle Yes / No confirmation when pending is a confirmed stock update
+  if (pending.source === 'stock' && pending.lineId) {
+    if (isNo) {
+      billStore.setPending(null);
+      billStore.setChips([]);
+      return publish(
+        makeResult('Theek hai, stock update cancel kar diya.', { intent: 'add_stock' }),
+      );
+    }
+    if (isYes) {
+      const existingItem = catalogStore.findItem(pending.lineId);
+      if (existingItem) {
+        catalogStore.addStock(existingItem.id, pending.qty);
+        billStore.setPending(null);
+        billStore.setChips([]);
+        return publish(
+          makeResult(
+            buildStockAddedSentence([
+              {
+                raw: pending.raw,
+                itemId: existingItem.id,
+                name: existingItem.name,
+                qty: pending.qty,
+                unit: existingItem.unit,
+                score: 1,
+                status: 'accepted',
+              },
+            ]),
+            { intent: 'add_stock', committed: true },
+          ),
+        );
+      }
+    }
+  }
+
   const match = matchItem(value, catalogStore.getItems());
   const item = match.item;
   if (!item || classifyScore(match.score) !== 'accepted') {
     billStore.setPending(null);
+    billStore.setChips([]);
     return publish(
       makeResult(buildUnknownSentence(value), {
         intent: 'unknown',
@@ -113,7 +142,7 @@ export function resolvePending(value: string): FlowOutcome {
       }),
     );
   }
-  if (pending.lineId) {
+  if (pending.lineId && pending.source === 'bill') {
     const amber = billStore.getLines().find((line) => line.id === pending.lineId);
     if (amber) {
       catalogStore.release(amber.itemId, amber.qty);

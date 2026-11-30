@@ -4,8 +4,8 @@ import {
   STATUS_ENDPOINT,
   TRANSCRIBE_ENDPOINT,
 } from '../domain/constants';
+import { isTtsActive, stopSpeaking } from './TtsService';
 
-/** Callbacks the UI provides for one listening session. */
 export interface SpeechHandlers {
   onTranscript: (text: string, confidence?: number) => void;
   onError: (message: string) => void;
@@ -13,7 +13,6 @@ export interface SpeechHandlers {
   onProcessing?: () => void;
 }
 
-/** Interface both the browser recogniser and a cloud proxy would implement. */
 export interface SpeechServiceApi {
   isSupported: () => boolean;
   start: (handlers: SpeechHandlers) => boolean;
@@ -26,6 +25,10 @@ interface SpeechAlternative {
   confidence: number;
 }
 
+interface SpeechResultItem extends ArrayLike<SpeechAlternative> {
+  isFinal?: boolean;
+}
+
 interface SpeechRecognitionLike {
   lang: string;
   continuous: boolean;
@@ -34,17 +37,13 @@ interface SpeechRecognitionLike {
   start: () => void;
   stop: () => void;
   abort: () => void;
-  onresult: ((event: { results: ArrayLike<ArrayLike<SpeechAlternative>> }) => void) | null;
+  onresult: ((event: { results: ArrayLike<SpeechResultItem> }) => void) | null;
   onerror: ((event: { error?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
 type RecognitionCtor = new () => SpeechRecognitionLike;
 
-/**
- * Reads the vendor-prefixed recogniser from the browser window.
- * @returns Constructor, or null when the browser has no speech recognition.
- */
 function getRecognitionCtor(): RecognitionCtor | null {
   if (typeof window === 'undefined') {
     return null;
@@ -56,40 +55,56 @@ function getRecognitionCtor(): RecognitionCtor | null {
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
 }
 
-/**
- * Web Speech API implementation of the speech service. Hindi-India is tried
- * first and English-India is used when the browser rejects that locale.
- */
 export class BrowserSpeechService implements SpeechServiceApi {
   private recognition: SpeechRecognitionLike | null = null;
+  private sessionId = 0;
+  private ended = false;
+  private latestInterim = '';
+  private deliveredFinal = false;
 
-  /**
-   * Reports whether this browser can listen at all.
-   * @returns True when a recogniser constructor exists.
-   */
   isSupported(): boolean {
     return getRecognitionCtor() !== null;
   }
 
-  /**
-   * Starts listening and forwards the best transcript to the caller.
-   * @param handlers Transcript, error and end callbacks.
-   * @returns True when recognition started.
-   */
   start(handlers: SpeechHandlers): boolean {
     const ctor = getRecognitionCtor();
     if (!ctor) {
       handlers.onError('unsupported');
       return false;
     }
+
+    stopSpeaking();
     this.stop();
+
+    const currentSession = ++this.sessionId;
+    this.ended = false;
+    this.latestInterim = '';
+    this.deliveredFinal = false;
+
+    const finishOnce = (): void => {
+      if (currentSession === this.sessionId && !this.ended) {
+        this.ended = true;
+        this.recognition = null;
+        // If user spoke and browser ended before marking isFinal, deliver the captured interim text
+        if (!this.deliveredFinal && this.latestInterim.trim().length > 0 && !isTtsActive()) {
+          this.deliveredFinal = true;
+          handlers.onTranscript(this.latestInterim.trim(), 0.85);
+        }
+        handlers.onEnd();
+      }
+    };
+
     const recognition = new ctor();
     recognition.lang = SPEECH_LOCALE;
     recognition.continuous = false;
-    recognition.interimResults = false;
+    recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     let retriedWithFallback = false;
+
     recognition.onresult = (event) => {
+      if (currentSession !== this.sessionId || isTtsActive()) {
+        return;
+      }
       const results = event.results;
       const last = results[results.length - 1];
       const alternative = last ? last[0] : undefined;
@@ -97,10 +112,20 @@ export class BrowserSpeechService implements SpeechServiceApi {
       if (text.length === 0) {
         return;
       }
-      const confidence = alternative && alternative.confidence > 0 ? alternative.confidence : 0.9;
-      handlers.onTranscript(text, confidence);
+      if (last?.isFinal) {
+        this.deliveredFinal = true;
+        this.latestInterim = '';
+        const confidence = alternative && alternative.confidence > 0 ? alternative.confidence : 0.9;
+        handlers.onTranscript(text, confidence);
+      } else {
+        this.latestInterim = text;
+      }
     };
+
     recognition.onerror = (event) => {
+      if (currentSession !== this.sessionId) {
+        return;
+      }
       if (event.error === 'language-not-supported' && !retriedWithFallback) {
         retriedWithFallback = true;
         recognition.lang = SPEECH_FALLBACK_LOCALE;
@@ -109,42 +134,58 @@ export class BrowserSpeechService implements SpeechServiceApi {
           return;
         } catch {
           handlers.onError('start_failed');
+          finishOnce();
           return;
         }
       }
       if (event.error === 'no-speech' || event.error === 'aborted') {
-        handlers.onEnd();
+        finishOnce();
         return;
       }
       handlers.onError(event.error ?? 'speech_error');
+      finishOnce();
     };
+
     recognition.onend = () => {
-      this.recognition = null;
-      handlers.onEnd();
+      finishOnce();
     };
+
     this.recognition = recognition;
     try {
       recognition.start();
       return true;
     } catch {
+      try {
+        recognition.abort();
+      } catch {
+        /* ignore */
+      }
       this.recognition = null;
       handlers.onError('start_failed');
+      finishOnce();
       return false;
     }
   }
 
-  /** Aborts the current recognition session, if any. */
   stop(): void {
-    if (!this.recognition) {
-      return;
-    }
+    this.sessionId += 1;
     const active = this.recognition;
     this.recognition = null;
+    if (!active) {
+      return;
+    }
+    active.onresult = null;
+    active.onerror = null;
+    active.onend = null;
     try {
       active.abort();
     } catch {
-      /* the browser may already have ended the session */
+      /* already ended */
     }
+  }
+
+  cancel(): void {
+    this.stop();
   }
 }
 
@@ -156,10 +197,6 @@ const RECORDING_MIME_TYPES = [
   'audio/mp4',
 ];
 
-/**
- * Records a short clip and sends it to the server-side Whisper proxy.
- * The server key is never sent to the browser.
- */
 export class CloudSpeechService implements SpeechServiceApi {
   private recorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
@@ -187,6 +224,7 @@ export class CloudSpeechService implements SpeechServiceApi {
       return false;
     }
 
+    stopSpeaking();
     this.cancel();
     const session = ++this.session;
     this.handlers = handlers;
@@ -266,7 +304,7 @@ export class CloudSpeechService implements SpeechServiceApi {
         try {
           recorder.stop();
         } catch {
-          // The recorder may have stopped while cleanup was running.
+          /* ignore */
         }
       }
     }
@@ -381,7 +419,7 @@ export class CloudSpeechService implements SpeechServiceApi {
         try {
           recorder.stop();
         } catch {
-          // The recorder may have stopped while cleanup was running.
+          /* ignore */
         }
       }
     }
@@ -421,14 +459,8 @@ export class CloudSpeechService implements SpeechServiceApi {
   }
 }
 
-/** Shared instance used by the mic button. */
 export const browserSpeechService = new BrowserSpeechService();
 
-/**
- * Tells whether cloud voice capability is advertised by the server.
- * Reads booleans only, never a key.
- * @returns Server capability flags, or null when the check fails.
- */
 export async function fetchServerStatus(): Promise<{ cloudVoice: boolean; llm: boolean } | null> {
   try {
     const response = await fetch(STATUS_ENDPOINT, { headers: { accept: 'application/json' } });

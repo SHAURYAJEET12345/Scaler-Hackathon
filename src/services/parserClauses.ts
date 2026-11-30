@@ -4,127 +4,53 @@ import { isNumberToken, wordToNumber } from '../domain/numberWords';
 import { normalizeUnitToken } from '../domain/units';
 import { classifyScore, matchItem } from './Matcher';
 
-/** Words that never belong in an item name. */
 const STOPWORDS = new Set([
-  'ka',
-  'ki',
-  'ke',
-  'ko',
-  'mein',
-  'me',
-  'se',
-  'hai',
-  'hain',
-  'ho',
-  'hua',
-  'aur',
-  'and',
-  'the',
-  'a',
-  'an',
-  'add',
-  'karo',
-  'kar',
-  'kardo',
-  'karna',
-  'kijiye',
-  'do',
-  'dedo',
-  'de',
-  'dena',
-  'dijiye',
-  'jodo',
-  'jod',
-  'jodna',
-  'daalo',
-  'dalo',
-  'dala',
-  'dal',
-  'banao',
-  'bana',
-  'banado',
-  'bill',
-  'hisaab',
-  'list',
-  'naya',
-  'nayi',
-  'stock',
-  'aaya',
-  'aaye',
-  'aana',
-  'aane',
-  'wala',
-  'wali',
-  'chahiye',
-  'mujhe',
-  'zara',
-  'kripya',
-  'please',
-  'batao',
-  'bolo',
-  'boliye',
-  'kitna',
-  'kitne',
-  'bacha',
-  'bachaa',
-  'baaki',
-  'baki',
-  'balance',
-  'update',
-  'badha',
-  'badhao',
-  'badh',
-  'increase',
-  'hata',
-  'hatao',
-  'hataa',
-  'nikaal',
-  'nikal',
-  'remove',
-  'delete',
-  'pakka',
-  'final',
-  'finalize',
-  'save',
-  'settle',
-  'payment',
-  'mila',
-  'mili',
-  'aayi',
-  'cash',
-  'upi',
-  'nakad',
-  'jama',
-  'bhugtan',
-  'sab',
-  'sabhi',
-  'poora',
-  'pura',
-  'all',
-  'clear',
-  'kya',
-  'kuch',
-  'thoda',
-  'bhi',
-  'abhi',
+  'ka', 'ki', 'ke', 'ko', 'mein', 'me', 'mai', 'se', 'hai', 'hain', 'ho', 'hua',
+  'aur', 'and', 'the', 'a', 'an', 'add', 'karo', 'kar', 'kardo', 'karna', 'kijiye',
+  'do', 'dedo', 'de', 'dena', 'dijiye', 'jodo', 'jod', 'jodna', 'daalo', 'dalo',
+  'dala', 'dal', 'banao', 'bana', 'banado', 'bill', 'hisaab', 'list', 'naya', 'nayi',
+  'stock', 'inventory', 'godown', 'maal', 'aaya', 'aaye', 'aana', 'aane', 'wala', 'wali',
+  'chahiye', 'mujhe', 'zara', 'kripya', 'please', 'batao', 'bolo', 'boliye',
+  'kitna', 'kitne', 'bacha', 'bachaa', 'baaki', 'baki', 'balance', 'update',
+  'badha', 'badhao', 'badh', 'increase', 'hata', 'hatao', 'hataa', 'nikaal', 'nikal',
+  'remove', 'delete', 'pakka', 'final', 'finalize', 'save', 'settle', 'payment',
+  'mila', 'mili', 'aayi', 'cash', 'upi', 'nakad', 'jama', 'bhugtan',
+  'sab', 'sabhi', 'poora', 'pura', 'all', 'clear', 'kya', 'kuch', 'thoda', 'bhi', 'abhi',
 ]);
 
-/** Verbs that mean "delete this line". */
-export const REMOVE_PATTERN = /\b(hata|hatao|hataa|nikaal|nikal|remove|delete)\b/;
-/** Words that mean "everything". */
-export const CLEAR_PATTERN = /\b(sab|sabhi|poora|pura|all)\b/;
-/** Words that mean "close the bill". */
-export const FINALIZE_PATTERN = /(pakka|final|finalize|save|settle|payment|bhugtan|jama)/;
-/** Words that ask for a stock count. */
-export const QUERY_PATTERN = /(kitna|kitne|bacha|bachaa|baaki|baki|balance|how much|stock hai)/;
-/** The word that switches a sentence into stock-receipt mode. */
-export const STOCK_PATTERN = /\bstock\b/;
+/** Common Hinglish STT phonetic fixes */
+const PHONETIC_FIXES: Record<string, string> = {
+  oyaaz: 'pyaaz',
+  oyaz: 'pyaaz',
+  piyaz: 'pyaaz',
+  pyaz: 'pyaaz',
+  piaz: 'pyaaz',
+  aalu: 'aloo',
+  alu: 'aloo',
+  tamatar: 'tamatar',
+  cheeni: 'chini',
+  aata: 'atta',
+  ata: 'atta',
+  chawal: 'chawal',
+  chaawal: 'chawal',
+  daal: 'dal',
+  namak: 'namak',
+  tel: 'oil',
+};
 
-/**
- * Splits one spoken sentence into clauses on commas, colons and "aur".
- * @param text Normalised sentence.
- * @returns Non-empty clauses in spoken order.
- */
+function normalizeItemName(rawName: string): string {
+  return rawName
+    .split(/\s+/)
+    .map((word) => PHONETIC_FIXES[word] ?? word)
+    .join(' ');
+}
+
+export const REMOVE_PATTERN = /\b(hata|hatao|hataa|nikaal|nikal|remove|delete)\b/;
+export const CLEAR_PATTERN = /\b(sab|sabhi|poora|pura|all)\b/;
+export const FINALIZE_PATTERN = /\b(pakka|final|finalize|save|settle|payment|bhugtan)\b/;
+export const QUERY_PATTERN = /(kitna|kitne|bacha|bachaa|baaki|baki|balance|how much|stock hai)/;
+export const STOCK_PATTERN = /(\bstock\b|\binventory\b|\bgodown\b|\bmaal\b|\bjama\b|स्टॉक)/;
+
 export function splitClauses(text: string): string[] {
   return text
     .replace(/[?:;,+]/g, ' | ')
@@ -133,12 +59,6 @@ export function splitClauses(text: string): string[] {
     .filter((clause) => clause.length > 0);
 }
 
-/**
- * Splits a clause into clean word tokens while keeping decimals, Devanagari
- * letters and Devanagari vowel marks.
- * @param clause One clause of the sentence.
- * @returns Tokens with punctuation stripped.
- */
 export function tokenize(clause: string): string[] {
   return clause
     .replace(/(\p{N})(?=\p{L})/gu, '$1 ')
@@ -147,22 +67,12 @@ export function tokenize(clause: string): string[] {
     .filter((token) => token.length > 0);
 }
 
-/**
- * Keeps only the tokens that could be an item name.
- * @param tokens Tokenised clause.
- * @returns Tokens without stopwords, units and numbers.
- */
 export function meaningfulTokens(tokens: string[]): string[] {
   return tokens.filter(
     (token) => !STOPWORDS.has(token) && normalizeUnitToken(token) === null && !isNumberToken(token),
   );
 }
 
-/**
- * Detects the settlement mode mentioned in a sentence.
- * @param text Normalised sentence.
- * @returns UPI, CASH or null when no mode was spoken.
- */
 export function detectPaymentMode(text: string): PaymentMode | null {
   if (/\b(upi|gpay|google pay|phonepe|paytm|online)\b/.test(text)) {
     return 'UPI';
@@ -173,12 +83,6 @@ export function detectPaymentMode(text: string): PaymentMode | null {
   return null;
 }
 
-/**
- * Extracts quantity, unit and item name from a clause.
- * @param tokens Tokenised clause.
- * @param items Catalog used to resolve the name.
- * @returns Parsed line, or null when the clause has no quantity + name.
- */
 export function extractQuantity(tokens: string[], items: CatalogItem[]): ParsedLine | null {
   let qtyIndex = -1;
   let qty: number | null = null;
@@ -203,7 +107,7 @@ export function extractQuantity(tokens: string[], items: CatalogItem[]): ParsedL
       break;
     }
   }
-  const name = tokens
+  const rawName = tokens
     .filter((token, index) => {
       if (index === qtyIndex || index === unitIndex) {
         return false;
@@ -212,14 +116,15 @@ export function extractQuantity(tokens: string[], items: CatalogItem[]): ParsedL
     })
     .join(' ')
     .trim();
-  if (name.length === 0) {
+  if (rawName.length === 0) {
     return null;
   }
-  const match = matchItem(name, items);
+  const normalizedName = normalizeItemName(rawName);
+  const match = matchItem(normalizedName, items);
   return {
-    raw: name,
+    raw: normalizedName,
     itemId: match.item?.id ?? null,
-    name: match.item?.name ?? name,
+    name: match.item?.name ?? normalizedName,
     qty: qty > 0 ? qty : DEFAULT_QTY,
     unit: unit ?? match.item?.unit ?? 'kg',
     unitPricePaise: match.item?.pricePaise ?? null,
@@ -228,11 +133,6 @@ export function extractQuantity(tokens: string[], items: CatalogItem[]): ParsedL
   };
 }
 
-/**
- * Tells whether a clause changes the quantity of an existing bill line.
- * @param clause Clause text.
- * @returns True for "aloo ko teen kilo kar do".
- */
 export function isSetQuantity(clause: string): boolean {
   return (
     /(^|\s)ko(\s|$)/.test(clause) &&

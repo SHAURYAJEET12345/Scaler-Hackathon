@@ -3,7 +3,6 @@ import {
   buildAmbiguousSentence,
   buildClearConfirmSentence,
   buildModifySentence,
-  buildStockAddedSentence,
   buildStockQuerySentence,
   buildUnknownSentence,
 } from '../domain/messages';
@@ -18,19 +17,13 @@ import { suggestItems } from '../services/Matcher';
 import { addToBill, removeFromBill, setQuantity } from './billMutations';
 import { billStore } from './billStore';
 import { catalogStore } from './catalogStore';
-import { applyStockUpdate, finalizeBill, makeResult } from './flowCore';
+import { finalizeBill, makeResult } from './flowCore';
 import type { FlowResult } from './flowCore';
 
-/**
- * Runs every parsed action against the stores and composes one spoken reply.
- * @param actions Parsed actions in order.
- * @param paymentMode Payment mode mentioned in the sentence.
- * @returns Flow result.
- */
 export function runActions(actions: ParsedAction[], paymentMode: PaymentMode | null): FlowResult {
   const added: BillLine[] = [];
   const changes: string[] = [];
-  const stockUpdates: ParsedStockUpdate[] = [];
+  const pendingStockUpdates: ParsedStockUpdate[] = [];
   const warnings: string[] = [];
   const unknownNames: string[] = [];
   const suggestions: string[] = [];
@@ -104,8 +97,18 @@ export function runActions(actions: ParsedAction[], paymentMode: PaymentMode | n
         break;
       }
       case 'add_stock': {
-        if (applyStockUpdate(action.update, rememberUnknown)) {
-          stockUpdates.push(action.update);
+        if (!action.update.itemId || action.update.status === 'unknown') {
+          rememberUnknown(action.update.raw);
+          pending = {
+            kind: 'choose_item',
+            raw: action.update.raw,
+            qty: action.update.qty,
+            unit: action.update.unit,
+            source: 'stock',
+            lineId: null,
+          };
+        } else {
+          pendingStockUpdates.push(action.update);
         }
         break;
       }
@@ -159,12 +162,32 @@ export function runActions(actions: ParsedAction[], paymentMode: PaymentMode | n
   }
   if (unknownNames.length > 0) {
     const first = unknownNames[0] ?? '';
+    const isStock = actions[0]?.kind === 'add_stock';
     return makeResult(buildUnknownSentence(first), {
-      intent: actions[0]?.kind === 'query_stock' ? 'query_stock' : 'add_items',
+      intent: isStock ? 'add_stock' : actions[0]?.kind === 'query_stock' ? 'query_stock' : 'add_items',
       needsConfirmation: true,
       question: buildUnknownSentence(first),
       chips: suggestions.slice(0, 3),
       pending,
+    });
+  }
+  // Ask for voice/tap confirmation before committing stock updates!
+  if (pendingStockUpdates.length > 0) {
+    const firstStock = pendingStockUpdates[0]!;
+    const question = `Kya ${firstStock.qty} ${firstStock.unit} ${firstStock.name} stock mein add kar doon?`;
+    return makeResult(question, {
+      intent: 'add_stock',
+      needsConfirmation: true,
+      question,
+      chips: ['Haan', 'Nahi'],
+      pending: {
+        kind: 'choose_item',
+        raw: firstStock.name,
+        qty: firstStock.qty,
+        unit: firstStock.unit,
+        source: 'stock',
+        lineId: firstStock.itemId,
+      },
     });
   }
   if (warnings.length > 0) {
@@ -193,15 +216,12 @@ export function runActions(actions: ParsedAction[], paymentMode: PaymentMode | n
   } else if (added.length > 0) {
     parts.push(buildAddSentence(added, billStore.totalPaise()));
   }
-  if (stockUpdates.length > 0) {
-    parts.push(buildStockAddedSentence(stockUpdates));
-  }
   if (parts.length === 0) {
     return makeResult(buildUnknownSentence('yeh'), { intent: 'unknown' });
   }
   return makeResult(parts.join(' '), {
     intent: added.length > 0 ? 'add_items' : 'set_quantity',
-    committed: added.length > 0 || changes.length > 0 || stockUpdates.length > 0,
+    committed: added.length > 0 || changes.length > 0,
     needsConfirmation,
     changedLineIds: changedIds,
   });

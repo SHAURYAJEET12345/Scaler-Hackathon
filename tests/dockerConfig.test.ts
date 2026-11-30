@@ -25,9 +25,10 @@ describe('Docker deployment configuration', () => {
   it('configures the same application port and a container health check', () => {
     expect(dockerfile).toMatch(/ENV PORT=3000/);
     expect(dockerfile).toMatch(/EXPOSE 3000/);
-    expect(dockerfile).toMatch(/wget .*http:\/\/localhost:3000\/health/);
+    expect(dockerfile).toMatch(/wget .*http:\/\/127\.0\.0\.1:3000\/health/);
     expect(compose).toMatch(/- '3000:3000'/);
-    expect(compose).toMatch(/required: false/);
+    expect(compose).toMatch(/OPENAI_API_KEY: \$\{OPENAI_API_KEY:-\}/);
+    expect(compose).not.toMatch(/env_file/);
   });
 
   it('excludes local credentials and generated dependencies from the build context', () => {

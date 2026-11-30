@@ -57,4 +57,35 @@ describe('microphone errors', () => {
 
     expect(screen.getByText(/microphone permission is blocked/i)).toBeInTheDocument();
   });
+
+  it('starts listening when a spoken reply requests another turn', () => {
+    const recognitions: FakeRecognition[] = [];
+    class FakeRecognitionConstructor implements FakeRecognition {
+      lang = '';
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 0;
+      onresult: FakeRecognition['onresult'] = null;
+      onerror: FakeRecognition['onerror'] = null;
+      onend: FakeRecognition['onend'] = null;
+      constructor() {
+        recognitions.push(this);
+      }
+      start(): void {}
+      stop(): void {}
+      abort(): void {}
+    }
+
+    Object.defineProperty(window, 'SpeechRecognition', {
+      configurable: true,
+      value: FakeRecognitionConstructor,
+    });
+
+    const { rerender } = render(<MicButton onUtterance={() => undefined} autoListenRequest={0} />);
+    expect(recognitions).toHaveLength(0);
+
+    rerender(<MicButton onUtterance={() => undefined} autoListenRequest={1} />);
+    expect(recognitions).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Stop mic' })).toBeInTheDocument();
+  });
 });

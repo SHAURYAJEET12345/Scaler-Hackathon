@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { LISTENING_PROMPT } from '../domain/constants';
 import { BrowserSpeechService, CloudSpeechService } from '../services/SpeechService';
 import type { SpeechServiceApi } from '../services/SpeechService';
 import { speak, stopSpeaking } from '../services/TtsService';
 import { Waveform } from './Waveform';
+
+const AUTO_LISTEN_GRACE_MS = 4_000;
 
 function getMicErrorMessage(error: string, cloudVoiceAvailable: boolean): string {
   switch (error) {
@@ -53,6 +55,7 @@ function getMicErrorMessage(error: string, cloudVoiceAvailable: boolean): string
 export interface MicButtonProps {
   onUtterance: (text: string, confidence?: number) => void;
   cloudVoiceAvailable?: boolean;
+  autoListenRequest?: number;
 }
 
 /**
@@ -64,6 +67,7 @@ export interface MicButtonProps {
 export function MicButton({
   onUtterance,
   cloudVoiceAvailable = false,
+  autoListenRequest = 0,
 }: MicButtonProps): ReactElement {
   const service = useMemo<SpeechServiceApi>(
     () => (cloudVoiceAvailable ? new CloudSpeechService() : new BrowserSpeechService()),
@@ -72,6 +76,8 @@ export function MicButton({
   const [listening, setListening] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const previousAutoListenRequest = useRef(autoListenRequest);
+  const autoListenDeadline = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
@@ -84,40 +90,65 @@ export function MicButton({
     };
   }, [service]);
 
-  const startListening = (): void => {
-    setError(null);
-    setProcessing(false);
-    stopSpeaking();
-    const started = service.start({
-      onTranscript: (text, confidence) => {
-        setListening(false);
-        setProcessing(false);
-        onUtterance(text, confidence);
-      },
-      onError: (message) => {
-        setListening(false);
-        setProcessing(false);
-        setError(getMicErrorMessage(message, cloudVoiceAvailable));
-      },
-      onEnd: () => {
-        setListening(false);
-        setProcessing(false);
-      },
-      onProcessing: () => {
-        setListening(false);
-        setProcessing(true);
-      },
-    });
-    if (started) {
-      setListening(true);
-      if (!cloudVoiceAvailable) {
-        speak(LISTENING_PROMPT);
+  const startListening = useCallback(
+    (announce = true, autoListen = false): void => {
+      if (autoListen) {
+        autoListenDeadline.current ??= Date.now() + AUTO_LISTEN_GRACE_MS;
+      } else {
+        autoListenDeadline.current = null;
       }
+      setError(null);
+      setProcessing(false);
+      stopSpeaking();
+      const started = service.start({
+        onTranscript: (text, confidence) => {
+          autoListenDeadline.current = null;
+          setListening(false);
+          setProcessing(false);
+          onUtterance(text, confidence);
+        },
+        onError: (message) => {
+          autoListenDeadline.current = null;
+          setListening(false);
+          setProcessing(false);
+          setError(getMicErrorMessage(message, cloudVoiceAvailable));
+        },
+        onEnd: () => {
+          if (autoListenDeadline.current !== null && Date.now() < autoListenDeadline.current) {
+            window.setTimeout(() => startListening(false, true), 100);
+            return;
+          }
+          autoListenDeadline.current = null;
+          setListening(false);
+          setProcessing(false);
+        },
+        onProcessing: () => {
+          setListening(false);
+          setProcessing(true);
+        },
+      });
+      if (started) {
+        setListening(true);
+        if (!cloudVoiceAvailable && announce) {
+          speak(LISTENING_PROMPT);
+        }
+      } else {
+        autoListenDeadline.current = null;
+      }
+    },
+    [cloudVoiceAvailable, onUtterance, service],
+  );
+
+  useEffect(() => {
+    if (previousAutoListenRequest.current !== autoListenRequest) {
+      previousAutoListenRequest.current = autoListenRequest;
+      startListening(false, true);
     }
-  };
+  }, [autoListenRequest, startListening]);
 
   const handleClick = (): void => {
     if (listening) {
+      autoListenDeadline.current = null;
       service.stop();
       setListening(false);
       return;

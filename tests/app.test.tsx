@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import App from '../src/App';
@@ -36,5 +36,14 @@ describe('main screen', () => {
     process.env.OPENAI_API_KEY = 'test-secret-123';
     const { container } = render(<App />);
     expect(container.textContent ?? '').not.toContain('test-secret-123');
+  });
+
+  it('hides the mic outside the bill tab and starts today sales at zero', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('tab', { name: /^stock$/i }));
+    expect(screen.queryByRole('button', { name: /start mic/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /today/i }));
+    expect(screen.getByTestId('today-total')).toHaveTextContent('₹0');
   });
 });

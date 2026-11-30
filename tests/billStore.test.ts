@@ -21,6 +21,20 @@ describe('bill store safety', () => {
     expect(billStore.getLines()).toHaveLength(0);
   });
 
+  it('adds received stock from a voice instruction', () => {
+    handleUtterance('stock mein 5 kilo aloo add karo');
+    expect(catalogStore.findItem('aloo')?.stock).toBe(55);
+  });
+
+  it('keeps purchased quantities deducted from stock after payment', () => {
+    handleUtterance('2 kilo aloo');
+    const outcome = handleUtterance('cash mein payment aaya');
+
+    expect(outcome.committed).toBe(true);
+    expect(billStore.getLines()).toHaveLength(0);
+    expect(catalogStore.findItem('aloo')?.stock).toBe(48);
+  });
+
   it('T13 does not remove an item that is not on the bill', () => {
     const outcome = handleUtterance('Maggi hata do');
     expect(billStore.getLines()).toHaveLength(0);

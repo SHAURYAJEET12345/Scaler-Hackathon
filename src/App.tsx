@@ -31,6 +31,7 @@ export default function App(): ReactElement {
   const [tab, setTab] = useState<TabKey>('bill');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [status, setStatus] = useState<ServerStatus | null>(null);
+  const [autoListenRequest, setAutoListenRequest] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -46,7 +47,12 @@ export default function App(): ReactElement {
 
   const submit = useCallback((text: string, confidence?: number): void => {
     const outcome = handleUtterance(text, confidence);
-    speak(outcome.reply);
+    const shouldListenAgain =
+      outcome.needsConfirmation || (outcome.intent === 'add_items' && outcome.committed);
+    speak(
+      outcome.reply,
+      shouldListenAgain ? () => setAutoListenRequest((request) => request + 1) : undefined,
+    );
   }, []);
 
   const pay = useCallback((mode: PaymentMode): void => {
@@ -107,7 +113,13 @@ export default function App(): ReactElement {
         </p>
       </main>
 
-      <MicButton onUtterance={submit} cloudVoiceAvailable={status?.cloudVoice === true} />
+      {tab === 'bill' ? (
+        <MicButton
+          onUtterance={submit}
+          cloudVoiceAvailable={status?.cloudVoice === true}
+          autoListenRequest={autoListenRequest}
+        />
+      ) : null}
       <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} status={status} />
     </div>
   );

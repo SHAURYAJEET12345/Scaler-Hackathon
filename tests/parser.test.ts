@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { SEED_SALES_TOTAL_PAISE } from '../src/domain/constants';
 import { billStore } from '../src/store/billStore';
 import { catalogStore } from '../src/store/catalogStore';
 import { ledgerStore } from '../src/store/ledgerStore';
@@ -14,7 +13,7 @@ function lineFor(name: string) {
   return billStore.getLines().find((line) => line.name === name);
 }
 
-describe('parser and voice flow (seed state, in order)', () => {
+describe('parser and voice flow (in order)', () => {
   beforeAll(() => {
     localStorage.clear();
     catalogStore.reset();
@@ -65,23 +64,24 @@ describe('parser and voice flow (seed state, in order)', () => {
     const outcome = handleUtterance('Bill pakka karo, UPI se payment mila');
     const sales = ledgerStore.getSales();
     const last = sales[sales.length - 1];
-    expect(sales).toHaveLength(4);
+    expect(sales).toHaveLength(1);
     expect(last?.paymentMode).toBe('UPI');
     expect(last?.totalPaise).toBe(15000);
     expect(last?.receiptId).toMatch(/^VV-\d{8}-\d{3}$/);
     expect(Number.isNaN(Date.parse(last?.timestamp ?? ''))).toBe(false);
     expect(billStore.getLines()).toHaveLength(0);
-    expect(ledgerStore.totalTodayPaise()).toBe(SEED_SALES_TOTAL_PAISE + 15000);
-    expect(ledgerStore.totalTodayPaise()).toBe(145000);
+    expect(ledgerStore.totalTodayPaise()).toBe(15000);
     expect(outcome.committed).toBe(true);
-    expect(outcome.reply).toContain('1,450');
+    expect(outcome.reply).toContain('150');
   });
 
   it('T6 finalises a new draft as PAID (CASH)', () => {
     handleUtterance('2 packet biscuit add karo');
+    expect(billStore.totalPaise()).toBe(2000);
     const outcome = handleUtterance('Cash mein payment aaya');
     const sales = ledgerStore.getSales();
     expect(sales[sales.length - 1]?.paymentMode).toBe('CASH');
+    expect(ledgerStore.totalTodayPaise()).toBe(17000);
     expect(outcome.committed).toBe(true);
   });
 

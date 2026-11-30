@@ -27,24 +27,34 @@ function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null 
  * the screen. Silently does nothing when speech synthesis is unavailable.
  * @param text Reply text.
  */
-export function speak(text: string): void {
+export function speak(text: string, onEnd?: () => void): void {
   if (!isSpeechSynthesisSupported() || text.trim().length === 0) {
+    onEnd?.();
     return;
   }
   try {
     const synthesis = window.speechSynthesis;
     synthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
+    let completed = false;
+    const finish = (): void => {
+      if (!completed) {
+        completed = true;
+        onEnd?.();
+      }
+    };
     utterance.lang = SPEECH_LOCALE;
     utterance.rate = 1;
     utterance.pitch = 1;
+    utterance.onend = finish;
+    utterance.onerror = finish;
     const voice = pickVoice(synthesis.getVoices());
     if (voice) {
       utterance.voice = voice;
     }
     synthesis.speak(utterance);
   } catch {
-    /* speech is a convenience; billing keeps working without it */
+    onEnd?.();
   }
 }
 

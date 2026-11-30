@@ -1,7 +1,6 @@
 import { RECEIPT_PREFIX, STORAGE_KEYS } from '../domain/constants';
 import { sumPaise } from '../domain/money';
 import type { BillLine, PaymentMode, Sale } from '../domain/types';
-import { seedSales } from '../data/seed';
 import { createPersistentStore, useStoreState } from './createStore';
 
 /** Persisted ledger state. */
@@ -9,9 +8,13 @@ export interface LedgerState {
   sales: Sale[];
 }
 
-const store = createPersistentStore<LedgerState>(STORAGE_KEYS.ledger, () => ({
-  sales: seedSales(),
-}));
+const store = createPersistentStore<LedgerState>(STORAGE_KEYS.ledger, () => ({ sales: [] }));
+const salesWithoutSeedData = store
+  .getState()
+  .sales.filter((sale) => !sale.receiptId.startsWith('VV-SEED-'));
+if (salesWithoutSeedData.length !== store.getState().sales.length) {
+  store.setState({ sales: salesWithoutSeedData });
+}
 
 /**
  * React hook exposing today's (and earlier) sales.

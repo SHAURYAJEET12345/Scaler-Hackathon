@@ -85,7 +85,6 @@ export class BrowserSpeechService implements SpeechServiceApi {
       if (currentSession === this.sessionId && !this.ended) {
         this.ended = true;
         this.recognition = null;
-        // If user spoke and browser ended before marking isFinal, deliver the captured interim text
         if (!this.deliveredFinal && this.latestInterim.trim().length > 0 && !isTtsActive()) {
           this.deliveredFinal = true;
           handlers.onTranscript(this.latestInterim.trim(), 0.85);
@@ -117,6 +116,8 @@ export class BrowserSpeechService implements SpeechServiceApi {
         this.latestInterim = '';
         const confidence = alternative && alternative.confidence > 0 ? alternative.confidence : 0.9;
         handlers.onTranscript(text, confidence);
+        this.stop();
+        handlers.onEnd();
       } else {
         this.latestInterim = text;
       }
